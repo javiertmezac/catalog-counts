@@ -1,7 +1,18 @@
 package com.jtmc.apps.reforma.impl.catalogcount;
 
 import com.jtmc.apps.reforma.api.v1.catalogcount.CatalogCountResponse;
+import com.jtmc.apps.reforma.domain.Branch;
+import com.jtmc.apps.reforma.domain.BranchDetails;
+import com.jtmc.apps.reforma.domain.CatalogCount;
+import com.jtmc.apps.reforma.domain.CatalogCountEnum;
 import com.jtmc.apps.reforma.domain.CustomCatalogCount;
+import com.jtmc.apps.reforma.domain.UserDetails;
+import com.jtmc.apps.reforma.impl.branch.BranchImpl;
+import com.jtmc.apps.reforma.impl.exception.CatalogCountNotFoundException;
+import com.jtmc.apps.reforma.impl.exception.PeriodNotFoundException;
+import com.jtmc.apps.reforma.impl.period.PeriodImpl;
+import com.jtmc.apps.reforma.impl.user.UserImpl;
+import com.jtmc.apps.reforma.repository.CatalogCountEnumRepository;
 import com.jtmc.apps.reforma.repository.CatalogCountRepository;
 import com.jtmc.apps.reforma.repository.exception.RepositoryException;
 import org.junit.Ignore;
@@ -12,12 +23,15 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
+import java.lang.reflect.Field;
 import java.time.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,12 +45,37 @@ class CatalogCountImplTest {
     @Mock
     private CatalogCountRepository catalogCountRepository;
 
+    @Mock
+    private UserImpl userImpl;
+
+    @Mock
+    private BranchImpl branchImpl;
+
+    @Mock
+    private CatalogCountEnumRepository catalogCountEnumRepository;
+
+    @Mock
+    private PeriodImpl periodImpl;
+
     private double expectedTotal;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         MockitoAnnotations.initMocks(this);
         expectedTotal = 0.0;
+
+        Field deadLineDay = CatalogCountImpl.class.getDeclaredField("deadLineDay");
+        deadLineDay.setAccessible(true);
+        deadLineDay.set(catalogCountImpl, 10);
+
+        CatalogCountEnum initialAmountEnum = new CatalogCountEnum();
+        initialAmountEnum.setId(1);
+        when(catalogCountEnumRepository.getInitialAmountEnum()).thenReturn(initialAmountEnum);
+        when(periodImpl.getPeriodByQueryParams(anyInt(), anyInt()))
+                .thenThrow(new PeriodNotFoundException("Period not found", 404));
+        when(userImpl.validateWritePermissionsForLoggedInUser()).thenReturn(new UserDetails());
+        when(branchImpl.selectOneBranch(1)).thenReturn(branchDetails(1));
+        when(branchImpl.selectOneBranch(2)).thenReturn(branchDetails(2));
     }
 
     @Test
@@ -143,5 +182,67 @@ class CatalogCountImplTest {
         LocalDate localDate =  convertToGMTMinus07Zone(epochSec);
         Assertions.assertEquals(expectedLocalDate, localDate.toString());
 
+    }
+
+    @Test
+    void testLogicalDeleteRecord_recordFromAnotherBranch_throwsNotFound() {
+        when(catalogCountRepository.selectOneRecord(10)).thenReturn(Optional.of(storedCatalogCount(10, 2)));
+        when(catalogCountRepository.logicalDelete(any())).thenReturn(1);
+
+        CatalogCount request = new CatalogCount();
+        request.setId(10);
+        request.setBranchid(1);
+
+        Assertions.assertThrows(CatalogCountNotFoundException.class,
+                () -> catalogCountImpl.logicalDeleteRecord(request));
+        verify(catalogCountRepository, never()).logicalDelete(any());
+    }
+
+    @Test
+    void testLogicalDeleteRecord_recordFromSameBranch_isDeleted() {
+        when(catalogCountRepository.selectOneRecord(10)).thenReturn(Optional.of(storedCatalogCount(10, 1)));
+
+        CatalogCount request = new CatalogCount();
+        request.setId(10);
+        request.setBranchid(1);
+        when(catalogCountRepository.logicalDelete(request)).thenReturn(1);
+
+        catalogCountImpl.logicalDeleteRecord(request);
+        verify(catalogCountRepository).logicalDelete(request);
+    }
+
+    @Test
+    void testUpdateCatalogCount_recordFromAnotherBranch_throwsNotFound() {
+        when(catalogCountRepository.selectOneRecord(10)).thenReturn(Optional.of(storedCatalogCount(10, 2)));
+        when(catalogCountRepository.update(any())).thenReturn(1);
+
+        CatalogCount request = new CatalogCount();
+        request.setId(10);
+        request.setBranchid(1);
+        request.setAmount(100.0);
+        request.setCatalogcountenumid(5);
+        request.setRegistration(Instant.now());
+
+        Assertions.assertThrows(CatalogCountNotFoundException.class,
+                () -> catalogCountImpl.updateCatalogCount(request));
+        verify(catalogCountRepository, never()).update(any());
+    }
+
+    private CatalogCount storedCatalogCount(int id, int branchId) {
+        CatalogCount catalogCount = new CatalogCount();
+        catalogCount.setId(id);
+        catalogCount.setBranchid(branchId);
+        catalogCount.setIsdeleted(false);
+        catalogCount.setRegistration(Instant.now());
+        return catalogCount;
+    }
+
+    private BranchDetails branchDetails(int branchId) {
+        Branch branch = new Branch();
+        branch.setId(branchId);
+        BranchDetails branchDetails = new BranchDetails();
+        branchDetails.setBranch(branch);
+        branchDetails.setTimezoneType(Optional.empty());
+        return branchDetails;
     }
 }
