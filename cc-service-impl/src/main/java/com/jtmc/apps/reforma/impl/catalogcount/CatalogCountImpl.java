@@ -26,6 +26,7 @@ import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -185,12 +186,12 @@ public class CatalogCountImpl {
     @Transactional
     public void updateCatalogCount(CatalogCount catalogCount) {
         UserDetails userDetails = userImpl.validateWritePermissionsForLoggedInUser();
+        CatalogCount ccToBeUpdated = this.selectOneRecordFromBranch(catalogCount.getId(), catalogCount.getBranchid());
         validateCatalogCountEnum(catalogCount);
         BranchDetails branchDetails = branchImpl.selectOneBranch(catalogCount.getBranchid());
         validateCurrentPeriodNotConfirmed(branchDetails, catalogCount, userDetails);
         isCatalogCountRegistrationDateValid(branchDetails, catalogCount.getRegistration());
 
-        CatalogCount ccToBeUpdated = this.selectOneRecord(catalogCount.getId());
         logger.info("CatalogCount #{} to be updated", ccToBeUpdated.getId());
         logCatalogCount(ccToBeUpdated);
 
@@ -210,11 +211,20 @@ public class CatalogCountImpl {
         return catalogCount.get();
     }
 
+    public CatalogCount selectOneRecordFromBranch(int id, Integer branchId) {
+        CatalogCount catalogCount = this.selectOneRecord(id);
+        if (!Objects.equals(catalogCount.getBranchid(), branchId)) {
+            logger.error("CatalogCount #{} does not belong to branch #{}", id, branchId);
+            throw new CatalogCountNotFoundException("CatalogCount not found", 404);
+        }
+        return catalogCount;
+    }
+
     @Transactional
     public void logicalDeleteRecord(CatalogCount catalogCount) {
         UserDetails userDetails = userImpl.validateWritePermissionsForLoggedInUser();
 
-        CatalogCount ccFromDB = this.selectOneRecord(catalogCount.getId());
+        CatalogCount ccFromDB = this.selectOneRecordFromBranch(catalogCount.getId(), catalogCount.getBranchid());
         if (ccFromDB.getIsdeleted()) {
             logger.error("CatalogCount {} was already marked as deleted", ccFromDB.getId());
             throw new IllegalArgumentException("No valid Request");
